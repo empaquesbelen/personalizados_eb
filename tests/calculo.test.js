@@ -186,3 +186,34 @@ describe('calcularTotales — totalUSD y coherencia subtotal+iva=total', () => {
     expect(c.ivaTasa).toBe(IVA_TASA);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Incidente sep-2026 (docs/INCIDENTE_2026-09_VASOS_BC.md): una línea se cotizó
+// a ₡0 porque el producto estaba activo con precio 0. Corrección aplicada: la
+// línea queda INVÁLIDA (con mensaje), nunca se cotiza gratis.
+// ---------------------------------------------------------------------------
+describe('calcularLinea — nunca se cotiza gratis (precio <= 0)', () => {
+  it('precio 0, negativo o no numérico → INVÁLIDO con mensaje claro', () => {
+    for (const precioSinIVA of [0, -5, 'abc', null, undefined]) {
+      const c = calcularLinea({ minimo: 1, precioSinIVA, precioEnUsd: false }, 1, 500);
+      expect(c.valido).toBe(false);
+      expect(c.error).toMatch(/precio válido/);
+      expect(c.minimo).toBe(1);
+    }
+  });
+
+  it('producto en USD con precio 0 → INVÁLIDO aunque el tipo de cambio sea válido', () => {
+    const c = calcularLinea({ minimo: 2500, precioSinIVA: 0, precioEnUsd: true }, 2500, 455);
+    expect(c.valido).toBe(false);
+    expect(c.error).toMatch(/precio válido/);
+  });
+
+  it('un precio > 0 sigue calculando igual que antes (precio por lote: 10000 u de un lote de 2500 a $200 = 4 lotes; monto ficticio)', () => {
+    const item = { minimo: 2500, precioSinIVA: 200, precioEnUsd: true, iva: 0.13 };
+    const c = calcularLinea(item, 10000, 500);
+    expect(c.valido).toBe(true);
+    expect(c.precioBaseSinIVA).toBe(100000); // $200 × 500
+    expect(c.totalProducto).toBeCloseTo(400000, 6); // 4 lotes
+    expect(c.precioUnitario).toBeCloseTo((100000 * 1.13) / 2500, 9);
+  });
+});

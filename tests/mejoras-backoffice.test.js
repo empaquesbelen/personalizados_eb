@@ -174,6 +174,22 @@ describe('Mejora 2 · resumirEdicionContenido()', () => {
       'Agregó Caja (20x20); cambió cantidad de Bolsa (10x10) de 100 a 200; cambió datos del cliente',
     );
   });
+
+  test('cambio de PRECIO UNITARIO de una misma línea queda registrado (no hay cambios de precio sin rastro)', () => {
+    // Montos ficticios (el repo es público).
+    const antes = { ...A, cantidad: 10000, precioSinIVA: 123450 }; // ₡12,345 por unidad
+    const despues = { ...A, cantidad: 10000, precioSinIVA: 246900 }; // ₡24,69 por unidad
+    const r = resumirEdicionContenido({ cliente: CLI, productos: [antes] }, { cliente: CLI, productos: [despues] });
+    expect(r).toMatch(/cambió precio unitario sin IVA de Bolsa \(10x10\) de ₡12,345 a ₡24,69/);
+  });
+
+  test('cambio de cantidad SIN cambio de precio unitario no inventa un cambio de precio', () => {
+    const r = resumirEdicionContenido(
+      { cliente: CLI, productos: [{ ...A, cantidad: 100, precioSinIVA: 1000 }] },
+      { cliente: CLI, productos: [{ ...A, cantidad: 200, precioSinIVA: 2000 }] },
+    );
+    expect(r).toBe('cambió cantidad de Bolsa (10x10) de 100 a 200');
+  });
 });
 
 // ============================================================

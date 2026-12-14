@@ -103,6 +103,12 @@ export function calcularLinea(item, cantidad, tipoCambio, iva) {
   const qty = val.valor;
 
   const rawPrecio = Number(item.precioSinIVA) || 0;
+  // Un precio en 0 (o negativo) cotizaría el producto GRATIS: nunca se acepta
+  // (incidente sep-2026: una línea se cotizó a ₡0). La línea queda inválida con
+  // este mensaje visible en la tabla, y no se puede generar ni guardar.
+  if (!(rawPrecio > 0)) {
+    return { valido: false, error: 'El producto no tiene un precio válido en el catálogo (debe ser mayor que 0).', minimo };
+  }
   const tc = Number(tipoCambio) || 0;
   if (item.precioEnUsd && tc <= 0) {
     return { valido: false, error: 'Tipo de cambio inválido para un producto en dólares.', minimo };

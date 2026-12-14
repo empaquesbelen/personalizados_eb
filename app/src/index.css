@@ -454,6 +454,22 @@ svg { flex-shrink: 0; }
 
 /* Campo de condición del producto (form del catálogo) */
 .producto-grid .campo-condicion { grid-column: 1 / -1; }
+.producto-grid .campo-completo { grid-column: 1 / -1; }
+.texto-peligro { color: var(--peligro-600); font-weight: 650; }
+
+/* Catálogo: precio POR UNIDAD resultante del lote (solo informativo) */
+.precio-resumen {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--indigo-100);
+  border-radius: var(--radio-sm);
+  background: var(--indigo-50);
+  color: var(--indigo-700);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
 .cond-preview {
   margin: -2px 0 0;
   padding: 8px 10px;
@@ -1452,6 +1468,21 @@ select.buscador-filtro {
   border-color: var(--indigo-500);
   box-shadow: var(--anillo);
 }
+
+/* Error por línea (debajo del nombre del producto), p. ej. producto sin precio */
+.linea-mensaje {
+  display: block;
+  margin-top: 4px;
+  max-width: 34ch;
+  white-space: normal;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.35;
+  color: var(--alerta-700);
+}
+.linea-mensaje--error { color: var(--peligro-700); }
+.tabla-cotizacion tr.fila-con-error td { background: var(--peligro-50); }
+.num { font-variant-numeric: tabular-nums; }
 .btn-icono { padding: 6px; }
 .btn-icono svg { width: 16px; height: 16px; }
 

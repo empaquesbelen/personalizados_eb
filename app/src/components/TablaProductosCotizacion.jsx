@@ -51,9 +51,19 @@ function FilaProducto({ linea, onCantidad, onNudge, onQuitar }) {
 
   const comprometer = () => onCantidad(linea.id, texto);
 
+  // Si la línea es inválida (p. ej. producto sin precio válido en el catálogo),
+  // se muestra el motivo debajo del nombre: sin esto el botón Generar/Guardar
+  // quedaba deshabilitado sin explicación visible.
   return (
-    <tr>
-      <td data-label="Producto">{item.producto || '—'}</td>
+    <tr className={linea.error ? 'fila-con-error' : undefined}>
+      <td data-label="Producto">
+        {item.producto || '—'}
+        {linea.error && (
+          <span className="linea-mensaje linea-mensaje--error" role="note">
+            {linea.error}
+          </span>
+        )}
+      </td>
       <td data-label="Tamaño">{item.tamano || '—'}</td>
       <td data-label="Impresión">{impresiones(item)}</td>
       <td data-label="Material">{item.material || '—'}</td>

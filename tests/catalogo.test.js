@@ -59,6 +59,7 @@ import {
   getCondicionPorId,
   crearCondicion,
   resolverCondicionProducto,
+  precioUnitarioCatalogo,
 } from '../app/src/services/catalogo.js';
 import { recolectarCondiciones, reconstruirLineas } from '../app/src/components/lineasCotizacion.js';
 import {
@@ -614,5 +615,24 @@ describe('calcularTotales — tasas de IVA mixtas', () => {
     expect(t.subtotal).toBeCloseTo(3000, 6);
     expect(t.iva).toBeCloseTo(150, 6); // 130 + 20 (NO un 13% plano)
     expect(t.total).toBeCloseTo(3150, 6);
+  });
+});
+
+// ===========================================================================
+// Precio POR UNIDAD que muestra el módulo Catálogo (incidente sep-2026: el
+// precio del catálogo es el de TODO el lote mínimo y no se veía por unidad).
+// Solo informativo: no cambia lo que se guarda ni lo que se cotiza.
+// ===========================================================================
+describe('precioUnitarioCatalogo — precio del lote / mínimo', () => {
+  it('el mismo precio con mínimo 5000 sale a la MITAD por unidad que con 2500 (la firma del incidente; monto ficticio)', () => {
+    expect(precioUnitarioCatalogo({ minimo: 5000, precioSinIVA: 200 })).toBeCloseTo(0.04, 12);
+    expect(precioUnitarioCatalogo({ minimo: 2500, precioSinIVA: 200 })).toBeCloseTo(0.08, 12);
+  });
+
+  it('usa las mismas normalizaciones que el resto del catálogo (mínimo inválido → 1, precio inválido → 0)', () => {
+    expect(precioUnitarioCatalogo({ minimo: 0, precioSinIVA: 100 })).toBe(100);
+    expect(precioUnitarioCatalogo({ minimo: '2500', precioSinIVA: '200' })).toBeCloseTo(0.08, 12);
+    expect(precioUnitarioCatalogo({ minimo: 10, precioSinIVA: -5 })).toBe(0);
+    expect(precioUnitarioCatalogo(null)).toBe(0);
   });
 });

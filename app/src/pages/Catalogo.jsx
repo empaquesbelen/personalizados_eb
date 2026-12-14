@@ -6,6 +6,11 @@
 // admin/backoffice/superadmin). Cada campo de texto es un CampoCombo: reutiliza
 // valores que ya existen (evita duplicados) o permite texto libre si es nuevo.
 // Tras guardar, el servicio invalida la caché → el cotizador ve los cambios.
+//
+// PRECIO = PRECIO DEL LOTE MÍNIMO (incidente sep-2026, ver
+// docs/INCIDENTE_2026-09_VASOS_BC.md): la tabla y el formulario MUESTRAN el
+// precio por unidad resultante (lote / mínimo) y los productos sin precio, para
+// que un error de carga se vea a simple vista. Es solo informativo.
 // ============================================
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -17,9 +22,11 @@ import {
   validarProducto,
   listarCondiciones,
   crearCondicion,
+  normalizarProducto,
+  precioUnitarioCatalogo,
 } from '../services/catalogo';
 import CampoCombo from '../components/CampoCombo';
-import { IVA_TASA, TASAS_IVA_CR } from '../services/calculo';
+import { IVA_TASA, TASAS_IVA_CR, formatearNumero } from '../services/calculo';
 
 // Valor centinela para la opción "crear una condición nueva" en el selector.
 const COND_NUEVA = '__nueva__';
@@ -52,6 +59,14 @@ function normBusqueda(s) {
   return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 }
 
+/** Monto en la moneda del producto ($ o ₡) con `decimales` fijos. */
+function fmtMonto(monto, enUsd, decimales = 2) {
+  const n = Number(monto) || 0;
+  const s = n.toLocaleString('es-CR', { minimumFractionDigits: decimales, maximumFractionDigits: decimales });
+  return enUsd ? `$${s}` : `₡${s}`;
+}
+
+// Precio del LOTE mínimo, tal como está en el catálogo.
 function fmtPrecio(p) {
   const n = Number(p?.precioSinIVA) || 0;
   return p?.precioEnUsd
@@ -59,9 +74,16 @@ function fmtPrecio(p) {
     : `₡${n.toLocaleString('es-CR')}`;
 }
 
+// Precio POR UNIDAD (lote / mínimo), 4 decimales.
+function fmtUnitario(p) {
+  return fmtMonto(precioUnitarioCatalogo(p), Boolean(p?.precioEnUsd), 4);
+}
+
 function fmtImpresiones(p) {
   return [p.impresion1, p.impresion2].map((v) => String(v || '').trim()).filter(Boolean).join(' / ') || '—';
 }
+
+const sinPrecioValido = (it) => !(Number(it?.precioSinIVA) > 0);
 
 const alertaError = (mensaje) => (
   <div className="alerta-error" role="alert">
@@ -145,6 +167,13 @@ export default function Catalogo() {
 
   const totalActivos = useMemo(() => items.filter((i) => i.activo !== false).length, [items]);
 
+  // Productos ACTIVOS sin precio válido: el cotizador los rechaza (no se
+  // pueden cotizar gratis); hay que corregirlos o desactivarlos. Solo aviso.
+  const activosSinPrecio = useMemo(
+    () => items.filter((i) => i.activo !== false && sinPrecioValido(i)),
+    [items],
+  );
+
   async function onGuardado(mensaje) {
     setEditando(null);
     setAviso(mensaje);
@@ -191,6 +220,15 @@ export default function Catalogo() {
         </div>
       )}
       {error && alertaError(error)}
+      {!cargando &&
+        activosSinPrecio.length > 0 &&
+        alertaError(
+          `${activosSinPrecio.length} producto(s) activo(s) sin precio válido (no se pueden cotizar): ` +
+            activosSinPrecio
+              .map((i) => `${i.producto || '—'} ${i.tamano || ''} (cod ${i.cod || '—'})`.replace(/\s+/g, ' '))
+              .join(' · ') +
+            '. Corregí el precio o desactivalos.',
+        )}
 
       {!cargando && !error && items.length > 0 && (
         <div className="filtros-bandeja" role="search">
@@ -244,8 +282,9 @@ export default function Catalogo() {
                 <th>Impresión</th>
                 <th>Material</th>
                 <th>Condición</th>
-                <th className="col-num">Mínimo</th>
-                <th className="col-num">Precio s/IVA</th>
+                <th className="col-num">Mínimo (lote)</th>
+                <th className="col-num">Precio del lote s/IVA</th>
+                <th className="col-num">Por unidad s/IVA</th>
                 <th className="col-num">IVA</th>
                 <th>Estado</th>
                 <th>Acciones</th>
@@ -260,10 +299,13 @@ export default function Catalogo() {
                   <td data-label="Impresión">{fmtImpresiones(it)}</td>
                   <td data-label="Material">{it.material || '—'}</td>
                   <td data-label="Condición" className="texto-suave">{etiquetaCondicion(it)}</td>
-                  <td data-label="Mínimo" className="col-num">{Number(it.minimo || 0).toLocaleString('es-CR')}</td>
-                  <td data-label="Precio s/IVA" className="col-num">
-                    {fmtPrecio(it)}
+                  <td data-label="Mínimo (lote)" className="col-num">{Number(it.minimo || 0).toLocaleString('es-CR')}</td>
+                  <td data-label="Precio del lote s/IVA" className="col-num">
+                    {sinPrecioValido(it) ? <span className="texto-peligro">Sin precio</span> : fmtPrecio(it)}
                     {it.precioEnUsd && <span className="badge-usd"> USD</span>}
+                  </td>
+                  <td data-label="Por unidad s/IVA" className="col-num num">
+                    {sinPrecioValido(it) ? '—' : fmtUnitario(it)}
                   </td>
                   <td data-label="IVA" className="col-num">{fmtIvaPct(it.iva ?? IVA_TASA)}</td>
                   <td data-label="Estado">
@@ -318,8 +360,19 @@ function ModalProducto({ inicial, opcionesPorCampo, condiciones, onCerrar, onGua
   const condSeleccionada =
     form.condicionId && !creandoCond ? (condiciones || []).find((c) => c.id === form.condicionId) : null;
 
+  // Precio POR UNIDAD resultante (solo para mostrar; no cambia lo que se guarda).
+  const actual = normalizarProducto(form);
+  const minimoEntero = Number.isInteger(Number(form.minimo)) && Number(form.minimo) >= 1;
+  const unitario = actual.precioSinIVA > 0 && minimoEntero ? actual.precioSinIVA / actual.minimo : 0;
+
   async function onSubmit(e) {
     e.preventDefault();
+    // El mínimo no se redondea ni se completa en silencio (un vacío se guardaba
+    // como 1): debe ser un entero >= 1 escrito por el usuario.
+    if (!minimoEntero) {
+      setError('La cantidad mínima (lote) debe ser un número entero mayor o igual a 1.');
+      return;
+    }
     const motivo = validarProducto(form);
     if (motivo) {
       setError(motivo);
@@ -389,7 +442,7 @@ function ModalProducto({ inicial, opcionesPorCampo, condiciones, onCerrar, onGua
           ))}
 
           <label className="campo">
-            <span>Cantidad mínima *</span>
+            <span>Cantidad mínima (lote) *</span>
             <input
               type="number"
               min="1"
@@ -397,11 +450,13 @@ function ModalProducto({ inicial, opcionesPorCampo, condiciones, onCerrar, onGua
               value={form.minimo}
               onChange={(e) => set({ minimo: e.target.value })}
             />
-            <span className="campo-ayuda">Mínimo de unidades por pedido (se redondea al múltiplo).</span>
+            <span className="campo-ayuda">
+              Unidades del lote mínimo. Se cotiza en múltiplos de este número (ej. 2500 → 2500, 5000, 7500…).
+            </span>
           </label>
 
           <label className="campo">
-            <span>Precio sin IVA *</span>
+            <span>Precio SIN IVA de todo el lote mínimo *</span>
             <input
               type="number"
               min="0"
@@ -410,11 +465,25 @@ function ModalProducto({ inicial, opcionesPorCampo, condiciones, onCerrar, onGua
               onChange={(e) => set({ precioSinIVA: e.target.value })}
             />
             <span className="campo-ayuda">
+              Es el precio de las {minimoEntero ? formatearNumero(actual.minimo) : '…'} unidades juntas, NO por unidad.{' '}
               {form.precioEnUsd
                 ? 'En dólares: se multiplica por el tipo de cambio del BCCR al cotizar.'
                 : 'En colones (₡). Debe ser mayor que 0.'}
             </span>
           </label>
+
+          {/* Resumen en vivo: precio POR UNIDAD resultante (solo informativo) */}
+          <div className="campo-completo precio-resumen" aria-live="polite">
+            {unitario > 0 ? (
+              <span>
+                <strong className="num">{fmtMonto(actual.precioSinIVA, actual.precioEnUsd)}</strong> por{' '}
+                <strong className="num">{formatearNumero(actual.minimo)} unidades</strong> ={' '}
+                <strong className="num">{fmtMonto(unitario, actual.precioEnUsd, 4)} por unidad</strong> (sin IVA).
+              </span>
+            ) : (
+              <span>Ingresá la cantidad mínima y el precio del lote para ver el precio por unidad.</span>
+            )}
+          </div>
 
           <label className="campo">
             <span>IVA del producto *</span>

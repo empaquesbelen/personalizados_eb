@@ -166,6 +166,16 @@ export async function setProductoActivo(id, activo) {
   invalidarCache();
 }
 
+/**
+ * Precio unitario SIN IVA (en la moneda del producto) = precio del lote / mínimo.
+ * Pura; solo para MOSTRAR en el módulo Catálogo (incidente sep-2026: el precio
+ * del catálogo es el de TODO el lote mínimo y no se veía el precio por unidad).
+ */
+export function precioUnitarioCatalogo(item) {
+  const p = normalizarProducto(item || {});
+  return p.precioSinIVA / p.minimo;
+}
+
 /** Valores distintos (no vacíos) de un campo, ordenados — para los combobox. */
 export function valoresDistintos(items, campo) {
   const set = new Set();

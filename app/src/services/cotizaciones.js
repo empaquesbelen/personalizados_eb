@@ -310,11 +310,23 @@ function etiquetaProducto(p) {
 }
 
 const numCR = (n) => Number(n || 0).toLocaleString('es-CR');
+const colonesCR = (n) =>
+  '₡' + Number(n || 0).toLocaleString('es-CR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+/** Precio unitario SIN IVA de una línea guardada (NaN si no hay montos). */
+function unitarioSinIva(p) {
+  const q = Number(p?.cantidad);
+  const sub = Number(p?.precioSinIVA);
+  return q > 0 && Number.isFinite(sub) ? sub / q : NaN;
+}
 
 /**
  * Compara el contenido anterior vs. el nuevo (cliente + productos) y arma un
  * resumen legible del cambio. Si no puede diferenciar, devuelve un texto
- * genérico. Mejor esfuerzo (Punto 2 del flujo de backoffice).
+ * genérico. Mejor esfuerzo (Punto 2 del flujo de backoffice). Registra también
+ * los cambios de PRECIO UNITARIO de una misma línea (p. ej. al recalcular con
+ * el catálogo vigente), para que ningún cambio de precio quede sin rastro en el
+ * historial (incidente sep-2026). Solo cambia el TEXTO de la nota del evento.
  * @param {{cliente?:object, productos?:Array}} anterior
  * @param {{cliente?:object, productos?:Array}} nuevo
  * @returns {string}
@@ -326,6 +338,7 @@ export function resumirEdicionContenido(anterior = {}, nuevo = {}) {
   const agregados = [];
   const quitados = [];
   const cambiosCantidad = [];
+  const cambiosPrecio = [];
 
   for (const [clave, p] of despues) {
     if (!antes.has(clave)) agregados.push(etiquetaProducto(p));
@@ -341,12 +354,20 @@ export function resumirEdicionContenido(anterior = {}, nuevo = {}) {
     if (qa !== qb) {
       cambiosCantidad.push(`cambió cantidad de ${etiquetaProducto(pNuevo)} de ${numCR(qa)} a ${numCR(qb)}`);
     }
+    const ua = unitarioSinIva(pViejo);
+    const ub = unitarioSinIva(pNuevo);
+    if (Number.isFinite(ua) && Number.isFinite(ub) && Math.abs(ua - ub) > 1e-9 * Math.max(1, Math.abs(ua))) {
+      cambiosPrecio.push(
+        `cambió precio unitario sin IVA de ${etiquetaProducto(pNuevo)} de ${colonesCR(ua)} a ${colonesCR(ub)}`,
+      );
+    }
   }
 
   const partes = [];
   if (agregados.length) partes.push(`Agregó ${agregados.join(', ')}`);
   if (quitados.length) partes.push(`Quitó ${quitados.join(', ')}`);
   if (cambiosCantidad.length) partes.push(cambiosCantidad.join('; '));
+  if (cambiosPrecio.length) partes.push(cambiosPrecio.join('; '));
 
   // Cambios en los datos del cliente.
   const cliAntes = anterior.cliente || {};
