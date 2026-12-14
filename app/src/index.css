@@ -1943,3 +1943,11 @@ select.buscador-filtro {
   }
   .btn:hover:not(:disabled) { transform: none; }
 }
+
+/* ============================================================
+   Botón de entrada al módulo APARTE "Precios por volumen" (Layout).
+   En pantallas chicas queda solo el ícono para no saturar la barra.
+   ============================================================ */
+@media (max-width: 640px) {
+  .btn-volumen .btn-volumen-texto { display: none; }
+}

@@ -4,6 +4,7 @@
 import { Link, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ROLES, ROL_LABEL } from '../constants/dominio';
+import { ROLES_MODULO as ROLES_MODULO_VOLUMEN } from '../volumen/dominio.js';
 
 export default function Layout() {
   const { perfil, rol, logout } = useAuth();
@@ -23,6 +24,18 @@ export default function Layout() {
           </span>
         </div>
         <div className="userbox">
+          {/* Entrada al módulo APARTE de precios por volumen (/volumen). */}
+          {ROLES_MODULO_VOLUMEN.includes(rol) && (
+            <Link className="btn btn-ghost btn-chico btn-volumen" to="/volumen" title="Precios por volumen" aria-label="Precios por volumen">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M3.5 13.2V4.8c0-.7.6-1.3 1.3-1.3h8.4l7.3 7.3c.5.5.5 1.3 0 1.8l-8.4 8.4c-.5.5-1.3.5-1.8 0z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+                <path d="M9.5 15.5l5-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                <circle cx="9.6" cy="10.6" r="1" fill="currentColor" />
+                <circle cx="14.4" cy="15.4" r="1" fill="currentColor" />
+              </svg>
+              <span className="btn-volumen-texto">Precios por volumen</span>
+            </Link>
+          )}
           {rol === ROLES.SUPERADMIN && (
             <>
               <Link className="btn btn-ghost btn-chico" to="/catalogo">

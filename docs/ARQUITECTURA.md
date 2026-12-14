@@ -59,6 +59,7 @@ stateDiagram-v2
 | `REVISION_FINAL_BACKOFFICE` → `COMPLETADA` (aprueba) | backoffice | opcional |
 | `REVISION_FINAL_BACKOFFICE` → `EN_DISENO` (rechaza) | backoffice | ✅ motivo |
 | gestionar `usuarios` (crear/editar/roles) | superadmin | – |
+| crear/editar/activar/desactivar productos del `catalogo` | superadmin (UI) · reglas: admin/backoffice/superadmin | – |
 
 > El `superadmin` puede además realizar cualquier transición de `admin` y ver todo.
 
@@ -102,21 +103,38 @@ stateDiagram-v2
   consecutivo: string,           // ej. STE2307-01 (ver reglas del legacy)
   estado: <ESTADO>,
   prevendedorId: uid,
+  prevendedorNombre, prevendedorWhatsapp, prevendedorEmail,   // snapshot para el PDF
   backofficeId?: uid,
   disenadorId?: uid,
   cliente: { nombre, contacto?, ... },
-  productos: [ { cod, producto, tamano, impresion1, impresion2, material,
-                 cantidad, precioSinIVA, iva, totalConIVA, precioUnitario } ],
+  productos: [ {
+    cod, producto, tamano, impresion1, impresion2, material,
+    cantidad,          // múltiplo de `minimo` (el cotizador redondea hacia arriba al múltiplo)
+    minimo,            // tamaño del lote con que se cotizó
+    precioSinIVA,      // subtotal de la LÍNEA sin IVA = precio del lote / minimo × cantidad
+    iva, ivaTasa,      // monto de IVA de la línea + tasa aplicada (fracción)
+    totalConIVA,       // total de la línea
+    precioUnitario,    // unitario CON IVA
+    condicion          // snapshot {articulo, texto} | null (al crear)
+  } ],
   totales: { subtotal, iva, total, totalUSD },
-  tipoCambio: number,
+  tipoCambio: number,            // fijo desde la creación (las ediciones recalculan con ESTE valor)
+  pago: { metodo, comprobante, muestraEnviada, cotizacionAprobada },
   notaActual?: string,           // última nota de aprobación/rechazo
   ultimoEvento: {                // ESPEJO del último evento (Regla Absoluta #2)
     estadoAnterior, estadoNuevo, usuarioId, rol, nota, timestamp
   },                             // las Security Rules lo EXIGEN en cada transición y en el create
   createdAt: timestamp,
-  updatedAt: timestamp
+  updatedAt: timestamp           // toda escritura de la app lo actualiza (sirve para detectar
+                                 // cambios hechos FUERA de la app: ver `npm run auditar`)
 }
 ```
+
+#### Cantidad y precio de una línea (Regla #10 — ver [INCIDENTE_2026-09_VASOS_BC.md](INCIDENTE_2026-09_VASOS_BC.md))
+- **Precio por lote.** En el catálogo, `precioSinIVA` es el precio de **todo el lote mínimo** (`minimo` unidades), no por unidad. Línea: `precioSinIVA = precioLote / minimo × cantidad`. El módulo Catálogo muestra el precio por unidad resultante (solo informativo).
+- **Cantidad.** Se escribe en el campo o se mueve con − / + (de a un mínimo); `ajustarCantidad` la lleva al múltiplo del mínimo hacia arriba (2500 → 2500, 5000, 7500…), con tope `MAX_CANTIDAD`.
+- **Nunca gratis.** Un producto con precio ≤ 0 no se puede cotizar: `calcularLinea` devuelve la línea inválida con el motivo, que la tabla muestra, y no se puede generar ni guardar. El formulario del catálogo exige precio > 0 y un mínimo entero ≥ 1.
+- **Edición del backoffice (límites conocidos, sin cambios):** al editar, las líneas se reconstruyen con el producto **vigente** del catálogo, buscado por combinación (si hay varias escalas con la misma combinación toma la primera), la cantidad se re-ajusta al mínimo vigente y el precio se recalcula con el catálogo de hoy; el evento de la edición en `historial_estados` resume los cambios de cantidad y de **precio unitario**. Las salvaguardas propuestas para esto no se aplicaron (decisión del negocio, 2026-12-09): ver el post-mortem §7.
 
 ### `cotizaciones/{id}/historial_estados/{eventoId}`  (subcolección — trazabilidad)
 ```
@@ -130,10 +148,17 @@ stateDiagram-v2
 }
 ```
 
-### `catalogo/{productoId}`  (importado del Sheets `BaseDatos`)
+> Las **ediciones de contenido/pago** también se registran aquí, con `estadoAnterior == estadoNuevo` y la nota con el resumen del cambio (líneas agregadas/quitadas, cambios de cantidad y de precio unitario, datos del cliente).
+
+### `catalogo/{productoId}`  (importado del Sheets `BaseDatos`; se administra en el módulo Catálogo)
 ```
-{ cod, producto, tamano, minimo, impresion1, impresion2, material,
-  precioSinIVA, precioEnUsd: boolean, activo: boolean }
+{ cod, producto, tamano, impresion1, impresion2, material,
+  minimo,                 // tamaño del LOTE mínimo (entero >= 1); se cotiza en múltiplos
+  precioSinIVA,           // precio SIN IVA de TODO el lote mínimo (no por unidad)
+  precioEnUsd: boolean,   // true → precioSinIVA en dólares (× tipo de cambio al cotizar)
+  iva,                    // tasa del producto (fracción; default 0.13)
+  condicionId,            // condición asignada ('' = ninguna)
+  activo: boolean }       // soft-delete (nunca se borra)
 ```
 
 ### `config/general`  (singleton — importado de `Configuracion`)
@@ -185,9 +210,14 @@ stateDiagram-v2
 - **Limitación conocida:** Firestore Rules no puede exigir escritura CRUZADA (doc + subcolección) atómicamente; por eso el rastro obligatorio en reglas es el espejo `ultimoEvento` en el propio doc. La traza histórica completa (subcolección) la garantiza el servicio (`writeBatch`). Migrable a Cloud Functions si se requiere garantía servidor.
 - `usuarios` solo lo escribe el `superadmin`. `historial_estados` es append-only (create con `usuarioId`+`rol` propios; sin update/delete).
 - `catalogo`/`config`/`condiciones`: lectura para usuarios activos; escritura solo `admin`/`backoffice`/`superadmin`.
+- **Fuera del alcance de las Rules:** la consola de Firebase y el Admin SDK (service account) **no pasan por las reglas**. Una edición hecha ahí no deja rastro (así se editó EMA2909-07 el 03/12/2026; ver el post-mortem). Mitigación: restringir quién tiene acceso al proyecto en IAM, corregir datos solo desde la app y correr `npm run auditar` (detecta cotizaciones escritas por fuera comparando la hora real de la última escritura con `updatedAt`).
 - `contadores/{prefijo}` (consecutivo): lectura para usuarios activos (la transacción necesita leerlo). Escritura **solo** `prevendedor`/`superadmin` (los que crean cotizaciones) y **solo incrementos válidos**: en `create` el valor arranca **exactamente en 1**; en `update` el valor sube **exactamente +1** (`is int`, nunca baja ni salta ni se fija arbitrariamente). `delete` prohibido. Así el número es estrictamente creciente y a prueba de manipulación. *Limitación conocida (mismo espíritu que el espejo `ultimoEvento`):* las reglas no pueden atar la **clave** del contador al vendedor real ni verificar en cross-doc que el `consecutivo` escrito en la cotización coincida con el reservado; eso lo garantiza el **servicio** dentro de la transacción. Un prevendedor autenticado podría, a lo sumo, incrementar el contador de otro prefijo (genera un hueco, no un duplicado). No hay colisiones en la ruta honesta.
 
-*(Reglas implementadas y desplegadas: `firestore.rules` (raíz). Tests: `tests/firestore-rules.test.js` (emulador) + `tests/dominio.test.js` + `tests/consecutivo.test.js` + `tests/mejoras-backoffice.test.js`. Deploy: `node tools/deployRules.js`.)*
+*(Reglas implementadas y desplegadas: `firestore.rules` (raíz). Tests: `tests/firestore-rules.test.js` (emulador) + `tests/dominio.test.js` + `tests/consecutivo.test.js` + `tests/mejoras-backoffice.test.js` + `tests/calculo.test.js` + `tests/catalogo.test.js` + `tests/tabla-productos.test.js` + `tests/verificacion-auditoria.test.js`. Deploy: `node tools/deployRules.js`.)*
+
+### Módulo aparte · Precios por volumen
+
+Módulo separado (ruta `/volumen`, colecciones `volumen_*`) con su **propia** máquina de estados mínima para pedidos: `GENERADO → PROCESADO` (backoffice/admin/superadmin) y `GENERADO → ANULADO` (backoffice/admin/superadmin o el asesor dueño, **nota obligatoria**); ambos finales. Mismas garantías que las cotizaciones: evento espejo `ultimoEvento` exigido por las reglas + subcolección `historial` append-only (que además solo se puede escribir junto con el cambio del pedido), sin borrado físico, número `PV-…` atado por reglas al incremento de `volumen_contadores` hecho en la misma escritura. Las listas de precios se editan solo desde el panel (borrador → revisar → publicar) y cada publicación es una versión inmutable (`volumen_listas`) con un puntero `volumen_config/vigente`. Detalle completo: [MODULO_VOLUMEN.md](MODULO_VOLUMEN.md). Tests: `tests/volumen-precios.test.js`, `tests/volumen-lista.test.js`, `tests/volumen-rules.test.js` (emulador).
 
 ---
 
@@ -195,4 +225,5 @@ stateDiagram-v2
 
 - ~~**Tipo de cambio BCCR:** sin Cloud Functions (plan Spark), el navegador no puede llamar al BCCR (requiere token secreto).~~ **RESUELTO (oct 2026):** Netlify Function `app/netlify/functions/tipo-cambio.mjs` (mismo sitio, `/.netlify/functions/tipo-cambio`) consulta la API SDDE del BCCR (indicador 318, venta) con el token en la variable de entorno `BCCR_TOKEN` de Netlify; respuesta cacheada 10 min en el CDN. Reemplaza al Web App de Apps Script (`apps-script-tipo-cambio/`), que el 05/10/2026 tardaba ~18 s de mediana y fallaba >6 s en el 76% de las consultas (AbortError en el navegador). `config/general.tipoCambio` queda como respaldo; `tools/actualizarTipoCambio.js` lo actualiza (no está programado).
 - ~~**Numeración consecutiva:** portar la lógica del legacy (`[3 letras vendedor]+[ddMM]+[secuencia]`) usando una transacción de Firestore o un contador.~~ **RESUELTO:** colección `contadores/{prefijo}` + reserva atómica en la misma `runTransaction` que crea la cotización (`services/cotizaciones.crearCotizacion`, helpers en `services/consecutivo.js`). Contador por-día-por-prefijo; secuencia del contador (no del tiempo). Reglas: solo `prevendedor`/`superadmin`, solo incrementos +1. Ver §4/§5.
+- **Auditoría periódica (desde dic-2026):** `npm run auditar` (`tools/auditarCotizaciones.js` + `tools/verificacionCotizacion.js`, solo lectura) revisa integridad de cotizaciones guardadas, escrituras externas, mínimos/precios vs catálogo vigente y escalas/precios del catálogo. Sale con código 2 si hay hallazgos graves. No está programada (plan Spark sin Cloud Functions): correrla a mano.
 - **Primer superadmin (bootstrap):** definir cómo se crea el primer usuario superadmin (script local con Admin SDK vs. alta manual en consola Firebase + marcar su rol en `usuarios` una vez).

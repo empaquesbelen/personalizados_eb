@@ -9,6 +9,11 @@ serviceAccountKey*.json
 .env.*.local
 
 # ============================================
+# Datos de la empresa (repo PÚBLICO): listas de precios en Excel
+# ============================================
+Libro1.xlsx
+
+# ============================================
 # Dependencias y builds
 # ============================================
 node_modules/

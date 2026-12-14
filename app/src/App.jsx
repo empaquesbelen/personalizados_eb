@@ -1,6 +1,7 @@
 // ============================================
 // Router principal del Sistema de Control Interno EB
 // ============================================
+import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import RutaProtegida from './components/RutaProtegida';
 import Layout from './components/Layout';
@@ -11,6 +12,45 @@ import DetalleCotizacion from './pages/DetalleCotizacion';
 import Usuarios from './pages/Usuarios';
 import Catalogo from './pages/Catalogo';
 import { ROLES } from './constants/dominio';
+import { ROLES_MODULO as ROLES_MODULO_VOLUMEN } from './volumen/dominio.js';
+
+// Módulo APARTE "Precios por volumen" (/volumen/*): se descarga solo al
+// entrar, con su propio layout, colecciones y estilos (ver docs/MODULO_VOLUMEN.md).
+// Si el archivo del módulo no carga (p. ej. justo después de un deploy), se
+// recarga la página UNA vez; si vuelve a fallar, se muestra un aviso.
+const CLAVE_RECARGA_VOLUMEN = 'eb.volumen.recarga';
+const ModuloVolumen = lazy(() =>
+  import('./volumen/ModuloVolumen.jsx')
+    .then((modulo) => {
+      sessionStorage.removeItem(CLAVE_RECARGA_VOLUMEN);
+      return modulo;
+    })
+    .catch((e) => {
+      console.error('No se pudo cargar el módulo de precios por volumen:', e);
+      if (!sessionStorage.getItem(CLAVE_RECARGA_VOLUMEN)) {
+        sessionStorage.setItem(CLAVE_RECARGA_VOLUMEN, '1');
+        window.location.reload();
+        return new Promise(() => {});
+      }
+      return {
+        default: () => (
+          <div className="estado-centrado">
+            <div className="panel panel-aviso">
+              <h2>No se pudo abrir Precios por volumen</h2>
+              <p>Revisá tu conexión y recargá la página.</p>
+            </div>
+          </div>
+        ),
+      };
+    }),
+);
+
+const cargandoModulo = (
+  <div className="estado-centrado">
+    <span className="spinner" aria-hidden="true" />
+    <span>Cargando…</span>
+  </div>
+);
 
 export default function App() {
   return (
@@ -59,6 +99,19 @@ export default function App() {
           }
         />
       </Route>
+
+      {/* Módulo APARTE: Precios por volumen (layout, router y colecciones
+          propios). Roles: prevendedor, backoffice, admin, superadmin. */}
+      <Route
+        path="/volumen/*"
+        element={
+          <RutaProtegida roles={ROLES_MODULO_VOLUMEN}>
+            <Suspense fallback={cargandoModulo}>
+              <ModuloVolumen />
+            </Suspense>
+          </RutaProtegida>
+        }
+      />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

@@ -196,6 +196,184 @@ service cloud.firestore {
       }
     }
 
+    // ============================================================
+    // MÓDULO APARTE · PRECIOS POR VOLUMEN (colecciones volumen_*)
+    // ------------------------------------------------------------
+    // No comparte NINGUNA colección con el cotizador de personalizados.
+    // Espejo de app/src/volumen/dominio.js y docs/MODULO_VOLUMEN.md: si
+    // cambia uno, cambian los tres.
+    //   - Entran al módulo: prevendedor, backoffice, admin, superadmin.
+    //   - Publican la lista de precios: admin, superadmin.
+    //   - Gestionan pedidos (ven todos, procesan, anulan): backoffice,
+    //     admin, superadmin. El asesor ve y puede anular SOLO los suyos.
+    // ============================================================
+    function rolVolumen() {
+      return hasRole(['prevendedor', 'backoffice', 'admin', 'superadmin']);
+    }
+    function pathVigenteVolumen() {
+      return /databases/$(database)/documents/volumen_config/vigente;
+    }
+    function pathListaVolumen(listaId) {
+      return /databases/$(database)/documents/volumen_listas/$(listaId);
+    }
+
+    // ---- Puntero a la lista vigente (doc único "vigente") ----
+    // Solo se mueve a una lista creada en la MISMA escritura (publicación
+    // atómica) y siempre a la versión siguiente (+1).
+    match /volumen_config/{id} {
+      allow read: if rolVolumen();
+      allow create, update: if hasRole(['admin', 'superadmin'])
+        && id == 'vigente'
+        && request.resource.data.keys().hasOnly(['listaId', 'version', 'titulo', 'fechaLista', 'actualizadoPor', 'actualizadoEn'])
+        && request.resource.data.listaId is string
+        && request.resource.data.version is int
+        && request.resource.data.version == (resource == null ? 1 : resource.data.version + 1)
+        && request.resource.data.actualizadoPor.uid == request.auth.uid
+        && request.resource.data.actualizadoEn == request.time
+        && !exists(pathListaVolumen(request.resource.data.listaId))
+        && getAfter(pathListaVolumen(request.resource.data.listaId)).data.version == request.resource.data.version;
+      allow delete: if false;
+    }
+
+    // ---- Versiones de la lista de precios (INMUTABLES) ----
+    // Se crean SOLO junto con el puntero `vigente` apuntando a ellas. Nunca se
+    // editan ni se borran: corregir = publicar una versión nueva.
+    match /volumen_listas/{listaId} {
+      allow read: if rolVolumen();
+      allow create: if hasRole(['admin', 'superadmin'])
+        && request.resource.data.keys().hasOnly(['esquema', 'version', 'origen', 'nota', 'archivo', 'titulo', 'fechaLista', 'notas', 'familias', 'productos', 'resumen', 'basadaEn', 'creadoPor', 'creadoEn'])
+        && request.resource.data.esquema == 1
+        && request.resource.data.version is int
+        && request.resource.data.origen in ['excel', 'edicion', 'restauracion']
+        && request.resource.data.familias is list
+        && request.resource.data.productos is list
+        && request.resource.data.productos.size() > 0
+        && request.resource.data.creadoPor.uid == request.auth.uid
+        && request.resource.data.creadoEn == request.time
+        && getAfter(pathVigenteVolumen()).data.listaId == listaId
+        && getAfter(pathVigenteVolumen()).data.version == request.resource.data.version;
+      allow update, delete: if false;
+    }
+
+    // ---- Consecutivo PV-… (contador PROPIO del módulo) ----
+    // Misma semántica que `contadores`: arranca en 1, solo sube de a 1, nunca
+    // se borra. No toca el contador de personalizados.
+    match /volumen_contadores/{clave} {
+      allow read: if rolVolumen();
+      allow create: if rolVolumen()
+        && request.resource.data.keys().hasOnly(['valor', 'prefijo', 'creadoEn', 'actualizadoEn'])
+        && request.resource.data.valor == 1
+        && request.resource.data.prefijo == clave;
+      allow update: if rolVolumen()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['valor', 'actualizadoEn'])
+        && request.resource.data.valor is int
+        && request.resource.data.valor == resource.data.valor + 1;
+      allow delete: if false;
+    }
+
+    // ---- Pedidos por volumen ----
+    match /volumen_pedidos/{pedidoId} {
+
+      function pAntes() { return resource.data; }
+      function pDespues() { return request.resource.data; }
+      // `activo()` ya lo garantiza rolVolumen() en cada allow que la usa.
+      function gestionVolumen() {
+        return rol() in ['backoffice', 'admin', 'superadmin'];
+      }
+      function pathContadorVolumen(prefijo) {
+        return /databases/$(database)/documents/volumen_contadores/$(prefijo);
+      }
+      // Número visible: "PV-" + prefijo + "-" + secuencia (mínimo 2 dígitos).
+      function numeroPedido(c) {
+        return 'PV-' + c.prefijo + '-' + (c.valor < 10 ? '0' + string(c.valor) : string(c.valor));
+      }
+      // El número sale de un incremento del contador hecho en ESTA MISMA
+      // escritura (sin números repetidos ni inventados).
+      function consecutivoValido() {
+        let c = pDespues().consecutivo;
+        return c is map
+          && c.prefijo is string && c.prefijo.size() > 0
+          && c.valor is int && c.valor >= 1
+          && pDespues().numero == numeroPedido(c)
+          && getAfter(pathContadorVolumen(c.prefijo)).data.valor == c.valor
+          && (exists(pathContadorVolumen(c.prefijo)) ? get(pathContadorVolumen(c.prefijo)).data.valor + 1 : 1) == c.valor;
+      }
+      // Evento espejo de una transición (Regla Absoluta #2).
+      function eventoEspejoVolumen() {
+        return pDespues().ultimoEvento is map
+          && pDespues().ultimoEvento.estadoAnterior == pAntes().estado
+          && pDespues().ultimoEvento.estadoNuevo == pDespues().estado
+          && pDespues().ultimoEvento.usuarioId == request.auth.uid
+          && pDespues().ultimoEvento.rol == rol()
+          && pDespues().ultimoEvento.nota is string
+          && pDespues().ultimoEvento.timestamp == request.time
+          && pDespues().updatedAt == request.time;
+      }
+      // Matriz: GENERADO -> PROCESADO (gestión) | GENERADO -> ANULADO (gestión
+      // o el asesor dueño; con motivo). PROCESADO y ANULADO son finales.
+      function transicionVolumenValida() {
+        return pAntes().estado == 'GENERADO' && (
+          (pDespues().estado == 'PROCESADO' && gestionVolumen()) ||
+          (pDespues().estado == 'ANULADO'
+            && (gestionVolumen() || pAntes().vendedorId == request.auth.uid)
+            && pDespues().ultimoEvento.nota.size() > 0)
+        );
+      }
+
+      allow read: if rolVolumen() && (gestionVolumen() || resource.data.vendedorId == request.auth.uid);
+
+      // Crear: el asesor crea SU pedido, en GENERADO, con la lista VIGENTE,
+      // su número reservado en el contador y su evento espejo.
+      allow create: if rolVolumen()
+        && pDespues().keys().hasOnly(['esquema', 'numero', 'consecutivo', 'estado', 'vendedorId', 'vendedorNombre', 'vendedorEmail', 'vendedorWhatsapp', 'vendedorRol', 'cliente', 'lineas', 'totales', 'lista', 'ultimoEvento', 'createdAt', 'updatedAt'])
+        && pDespues().esquema == 1
+        && pDespues().estado == 'GENERADO'
+        && pDespues().vendedorId == request.auth.uid
+        && pDespues().vendedorRol == rol()
+        && pDespues().cliente.nombre is string && pDespues().cliente.nombre.size() > 0
+        && pDespues().lineas is list && pDespues().lineas.size() > 0 && pDespues().lineas.size() <= 300
+        && pDespues().totales is map
+        && pDespues().lista.id == get(pathVigenteVolumen()).data.listaId
+        && pDespues().createdAt == request.time
+        && pDespues().updatedAt == request.time
+        && pDespues().ultimoEvento is map
+        && pDespues().ultimoEvento.estadoAnterior == null
+        && pDespues().ultimoEvento.estadoNuevo == 'GENERADO'
+        && pDespues().ultimoEvento.usuarioId == request.auth.uid
+        && pDespues().ultimoEvento.rol == rol()
+        && pDespues().ultimoEvento.nota is string
+        && pDespues().ultimoEvento.timestamp == request.time
+        && consecutivoValido();
+
+      // Actualizar: SOLO cambios de estado válidos con su evento espejo. El
+      // contenido (líneas, precios, cliente, totales) es inmutable.
+      allow update: if rolVolumen()
+        && pDespues().diff(pAntes()).affectedKeys().hasOnly(['estado', 'ultimoEvento', 'updatedAt'])
+        && transicionVolumenValida()
+        && eventoEspejoVolumen();
+
+      // Nunca borrar físicamente (se anula — Regla Absoluta #7).
+      allow delete: if false;
+
+      // ---- Historial (append-only) ----
+      // Un evento solo se agrega junto con la escritura del pedido que lo
+      // origina (mismo ultimoEvento, misma hora del servidor).
+      match /historial/{eventoId} {
+        allow read: if rolVolumen() && (
+          gestionVolumen() ||
+          get(/databases/$(database)/documents/volumen_pedidos/$(pedidoId)).data.vendedorId == request.auth.uid
+        );
+        allow create: if rolVolumen()
+          && request.resource.data.usuarioId == request.auth.uid
+          && request.resource.data.rol == rol()
+          && request.resource.data.estadoNuevo is string
+          && request.resource.data.timestamp == request.time
+          && getAfter(/databases/$(database)/documents/volumen_pedidos/$(pedidoId)).data.ultimoEvento.timestamp == request.time
+          && getAfter(/databases/$(database)/documents/volumen_pedidos/$(pedidoId)).data.ultimoEvento.estadoNuevo == request.resource.data.estadoNuevo;
+        allow update, delete: if false;
+      }
+    }
+
     // ---------------- Denegación por defecto para todo lo demás ----------------
     match /{document=**} {
       allow read, write: if false;
