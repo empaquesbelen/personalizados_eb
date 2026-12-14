@@ -1,6 +1,6 @@
 # Incidente 2026-09 — Vasos BC 12 cotizados a mitad de precio
 
-> **Estado (2026-12-09):** el negocio decidió aplicar **solo correcciones 100 % seguras**, porque el sistema calculó bien con un dato de catálogo equivocado (fue un error de cantidades/datos, no del sistema). Esas correcciones están aplicadas y probadas, **pendientes de despliegue** (§7.1, §11). Las salvaguardas grandes que se habían preparado el 2026-12-07 quedan **propuestas, no aplicadas** (§7.2); su código completo se guardó en un respaldo fuera del repositorio. Siguen pendientes las decisiones de la §10.
+> **Estado (2026-12-14):** el negocio decidió (2026-12-09) aplicar **solo correcciones 100 % seguras**, porque el sistema calculó bien con un dato de catálogo equivocado (fue un error de cantidades/datos, no del sistema). Esas correcciones están aplicadas, probadas y **desplegadas en producción el 2026-12-14** (§7.1, §11). Las salvaguardas grandes que se habían preparado el 2026-12-07 quedan **propuestas, no aplicadas** (§7.2); su código completo se guardó en un respaldo fuera del repositorio. Siguen pendientes las decisiones de la §10.
 > **Alcance:** 5 cotizaciones de "Vasos BC 12 Digital · Cartón Doble Capa" (cod 231) cotizadas al **50 %** del precio correcto, más otros hallazgos de datos que salieron en la auditoría (§6).
 > **Nota:** este repositorio es **público**. Este documento NO incluye montos, precios de catálogo ni nombres de personas; el impacto económico se obtiene con `npm run auditar` (§12) y se maneja internamente.
 
@@ -131,7 +131,7 @@ El 2026-12-07 se prepararon salvaguardas en todas las capas: interfaz, verificac
 - no requiere desplegar Security Rules;
 - solo bloquea algo claramente inválido, y siempre con un mensaje visible.
 
-### 7.1 Aplicado (pendiente de despliegue)
+### 7.1 Aplicado (desplegado el 2026-12-14)
 
 1. **Nunca se cotiza gratis.** `calcularLinea` (`app/src/services/calculo.js`) rechaza la línea si el precio del producto es ≤ 0 o no es un número.
    - La fila queda en rojo con el motivo: "El producto no tiene un precio válido en el catálogo (debe ser mayor que 0)" (`app/src/components/TablaProductosCotizacion.jsx`).
@@ -215,7 +215,7 @@ Verificación del 2026-12-09, con solo las correcciones de §7.1:
 
 ## 10. Pendientes y decisiones del negocio
 
-Todo arreglo de datos se hace **desde la app, después del despliegue**, para que quede en el historial. **No usar la consola de Firebase.**
+Todo arreglo de datos se hace **desde la app** (las correcciones ya están desplegadas), para que quede en el historial. **No usar la consola de Firebase.**
 
 Antes de decidir, tener en cuenta que **editar una cotización la recalcula completa con el catálogo de hoy** (§9). No hay forma de conservar el precio cotizado, y el cambio de precio unitario queda en la nota del historial. Para dejar una cotización como registro histórico, **no editarla**. Al editar, revisar en la tabla que cada línea quedó con el producto y el mínimo correctos antes de guardar.
 
