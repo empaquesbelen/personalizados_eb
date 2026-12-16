@@ -92,6 +92,13 @@ Lógica pura y testeada: `volumen/edicionLista.js` (borrador, operaciones de edi
 
 **Versiones:** cada publicación crea una versión **inmutable** y mueve el puntero `volumen_config/vigente` en la misma transacción. "Restaurar" publica una copia de una versión anterior como versión nueva (no borra nada). Si otro admin publicó mientras tanto, la publicación se rechaza (`ErrorVigenteCambio`) en vez de pisarla.
 
+**Descargar Excel** (botón en "Lista vigente" y en cada versión del historial; `volumen/exportarExcel.js`): genera un `.xlsx` con el **mismo formato del Excel de precios del negocio**, para comparar celda por celda. Es solo exportación: la lista no se importa desde Excel.
+- Hoja `Hoja1`: fila 2 con la fecha (B) y el título (E:H combinadas, franja negra); fila 3 con "escala # 1..3"; desde la fila 5, por familia (en su `orden`): fila de encabezado (Costo · L. 002 · L.003 · "P. Volumen por N unidad"…, relleno lila), sus productos (código en A, descripción en B, precios desde F en el orden de las escalas de la familia), "Mix entre los codigos" si es mix, y una fila en blanco. Las notas de la lista van al final en F ("* …"). Arial 9, formato contable y anchos de columna del Excel del negocio.
+- **Costo, L. 002 y L.003 salen vacías:** la plataforma no las guarda (solo precios por escala). Se mantienen para que los precios caigan en las mismas columnas.
+- Un producto sin precio en una escala deja esa celda vacía. Los productos inactivos salen en gris.
+- No se reproducen columnas que la plataforma no guarda (p. ej. "P.unidad" u "Oferta"): si en el Excel del negocio una familia tiene una de esas columnas en medio, las escalas siguientes quedan corridas una columna; hay que comparar por el encabezado de la escala.
+- ExcelJS se carga con `import()` solo al descargar (chunk aparte). Tests: `tests/volumen-excel.test.js`.
+
 ## 6. Modelo de datos
 
 ### `volumen_config/vigente` (puntero)

@@ -12,6 +12,7 @@ serviceAccountKey*.json
 # Datos de la empresa (repo PÚBLICO): listas de precios en Excel
 # ============================================
 Libro1.xlsx
+Libro2.xlsx
 
 # ============================================
 # Dependencias y builds

@@ -1,8 +1,9 @@
 // ============================================================
 // Lista de precios por volumen — administración (admin / superadmin).
 // ------------------------------------------------------------
-// La lista se mantiene SOLO desde este panel (no se usa Excel): precios,
-// escalas de volumen, productos y familias.
+// La lista se mantiene SOLO desde este panel (no se importa de Excel): precios,
+// escalas de volumen, productos y familias. Cada versión se puede DESCARGAR en
+// el formato del Excel del negocio para comparar (exportarExcel.js).
 // - Editar: se trabaja sobre un borrador (EditorLista). Para los asesores no
 //   cambia nada hasta "Revisar y publicar": se ven todos los cambios contra la
 //   vigente (precios con su %), se escribe el motivo y se confirma.
@@ -26,6 +27,7 @@ import { formatoColones, formatoEntero, formatoFechaHora, formatoPorcentaje } fr
 import { CajaError, Cargando } from './componentes.jsx';
 import { ICONO } from './iconos.jsx';
 import EditorLista from './EditorLista.jsx';
+import { descargarListaExcel } from './exportarExcel.js';
 
 // `excel`: la carga inicial de la lista (única vez, antes de editarse en el panel).
 const ORIGEN_LABEL = { excel: 'Carga inicial (Excel)', edicion: 'Edición', restauracion: 'Restauración' };
@@ -429,7 +431,8 @@ function Versiones({ vigenteId, usuario, onPublicada }) {
                   <td className="num">
                     {v.resumen?.activos ?? '—'}/{v.resumen?.productos ?? '—'}
                   </td>
-                  <td>
+                  <td className="vol-version-acciones">
+                    <BotonExcel lista={v} chico etiqueta="Excel" />
                     {v.id === vigenteId ? (
                       <span className="vol-chip vol-chip--mix">Vigente</span>
                     ) : (
@@ -461,6 +464,41 @@ function Versiones({ vigenteId, usuario, onPublicada }) {
         />
       )}
     </section>
+  );
+}
+
+// ---------------- Descargar Excel ----------------
+
+/** Descarga la lista en el formato del Excel del negocio (para comparar). */
+function BotonExcel({ lista, chico = false, etiqueta = 'Descargar Excel' }) {
+  const [generando, setGenerando] = useState(false);
+  const [error, setError] = useState('');
+  async function descargar() {
+    setGenerando(true);
+    setError('');
+    try {
+      await descargarListaExcel(lista);
+    } catch (e) {
+      console.error('Error generando el Excel de la lista por volumen:', e);
+      setError('No se pudo generar el Excel. Intentá de nuevo.');
+    } finally {
+      setGenerando(false);
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={`btn btn-ghost${chico ? ' btn-chico' : ''}`}
+        onClick={descargar}
+        disabled={generando}
+        title={`Descargar la versión ${lista.version} en el formato del Excel de la lista de precios`}
+      >
+        {ICONO.pdf}
+        {generando ? 'Generando…' : etiqueta}
+      </button>
+      {error && <span className="texto-peligro">{error}</span>}
+    </>
   );
 }
 
@@ -505,6 +543,7 @@ export default function PaginaListaPrecios() {
           <div className="vol-admin-cab">
             <h2>Lista vigente</h2>
             <div className="vol-detalle-acciones">
+              {lista && <BotonExcel lista={lista} />}
               <button
                 type="button"
                 className="btn btn-primario"

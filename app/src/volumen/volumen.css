@@ -620,3 +620,6 @@
 @media (max-width: 640px) {
   .vol-volver-texto { display: none; }
 }
+
+/* Acciones de cada versión (Excel + Restaurar / Vigente) */
+.vol-version-acciones { display: flex; align-items: center; justify-content: flex-end; gap: var(--e-2); white-space: nowrap; }
